@@ -1,32 +1,18 @@
 # FRC Vision Scout
 
-A prototype for turning FRC match video into robot tracks and scouting reports.
+Track FRC robots and estimate their roles from match video.
 
-[![FRC Vision Scout · Synthetic tracks](demo/preview.png)](demo/index.html)
+[![FRC Vision Scout · Synthetic tracks](demo/preview.png)](https://github.com/A-G0D/frc-vision-scout/raw/refs/heads/main/demo/index.html)
 
-**[Download the demo](https://github.com/A-G0D/frc-vision-scout/raw/refs/heads/main/demo/index.html)** and open it in a browser. No installation or API key required.
-
-Scrub through six synthetic tracks and select a robot to see the evidence behind each classification. This browser example illustrates the rules. Accuracy on labeled match footage is still unknown.
+[Download simulated match](https://github.com/A-G0D/frc-vision-scout/raw/refs/heads/main/demo/index.html) · [Strategy rules](v2/configs/strategy.yaml)
 
 ## Reading the results
 
 **A** indicates a stored evaluation artifact, **B** a historical result without the raw data in this checkout, and **C** an unevaluated feature.
 
-## What it is
-A computer-vision engine that watches FIRST Robotics Competition (FRC REBUILT 2026)
-livestreams and tries to auto-extract match and scouting data: match segmentation,
-team/score reading from the broadcast overlay, and robot/ball detection on the field.
-Two implementations live in this repo: `v1` (root `src/`) and `v2` (`v2/`, a from-scratch
-rewrite). They are separate lineages, not a shared pipeline.
+## Prototype status
 
-## Why it exists
-Manual FRC scouting and scorekeeping is slow and error-prone. The goal is to read the
-broadcast overlay (teams, score, FUEL count) and track robots/balls on the field well
-enough to replace manual scouting, running live on the author's own laptop with no cloud
-inference and no CUDA (Intel iGPU/NPU target).
-
-## State: prototype, not production ready
-Neither v1 nor v2 is a working end-to-end product yet.
+The original pipeline is in `src/`. The rewrite is in `v2/`. Both still need end-to-end validation.
 
 - **v1** (class B numbers) showed feasibility on one real event stream: a ball detector
   reported at 90.7% mAP, 31fps live on an Intel Arc iGPU, and 100% match-ID agreement
@@ -78,7 +64,7 @@ No pass count is asserted for the current tree and no tests were run in this doc
 change. Historical counts (543 in `v2/RESULTS.md`, 823 in `v2/README.md`) are from earlier
 trees and are not reproducible from this clone.
 
-## Offline strategy scouting (new, unvalidated)
+## Offline strategy scouting (unvalidated)
 
 `v2/scripts/scout_strategy.py` classifies saved per-robot tracks into strategy labels
 (cycler, defender, neutral_zone, alliance_zone, stationary, or abstain with a reason) and
@@ -147,16 +133,6 @@ timer exact  0.96 (clean 1.00, degraded 0.91, held-out font 0.97)
 
 The bench draws 640x360 frames with a blue-score box and a timer box at the `_LIVE_BAR_ROIS` positions, in three Hershey fonts, with brightness jitter, noise, blur and JPEG. Level 0 is clean; level 1 is degraded. Triplex is not in the template set. Command above, machine `macOS arm64, cv2 5.1.0` (as recorded in `v2/results/overlay_ocr.json`, the one class A artifact), one core under `nice`.
 
-### Results
-
-| Metric | Ours (synthetic) | Market standard | Goal |
-|---|---|---|---|
-| Score exact match | 1.00 on synthetic Hershey frames only; the templates use the same fonts, so this is not a real-footage result (first template version: 0.88) | No published digit-accuracy figure for broadcast scoreboards found | 1.5x fewer errors than a published figure, once one exists |
-| Timer exact match | 0.96 (first version: 0.46; synthetic, same caveat) | same | same |
-| Frames/s, two crops | about 88 (full OverlayReader.read per frame, cv2 5.1.0) | none found | not set |
-
-Sources checked for a standard: [TBA webhook docs](https://thebluealliance.com/apidocs/webhooks) describe match_score pushes but give no latency number; [TBA tech talk](https://blog.thebluealliance.com/2017/11/10/tech-talk-efficiently-querying-the-tba-api/) shows a 61 s cache header as an example; the Tesseract/EasyOCR/PaddleOCR comparisons found ([example](https://dev.to/felipe_anyformat/best-python-ocr-libraries-179)) are small self-run tests on documents, not scoreboards. None is comparable, so no goal multiple is claimed.
-
 ### Limits
 
 - Synthetic data only. Templates and test frames both come from Hershey fonts, so the numbers are optimistic. No real broadcast frame is in the repo and none was committed.
@@ -164,7 +140,7 @@ Sources checked for a standard: [TBA webhook docs](https://thebluealliance.com/a
 - The ROI coordinates are placeholders for the real REBUILT overlay; `OverlayReader({"ocr": "template"})` uses the new reader for score and timer only (fuel, phase and teams still need easyocr and are left unset), and the bench measures through it.
 - v1 and v2 are still not an end-to-end product (see above).
 - `metrics.aggregator` (MatchRecordBuilder, referenced by `v2/live/run_live.py` and the build log) was real but never committed: an old generated `.gitignore` line excluded `v2/metrics/`. No source survives in this clone, so its test was deleted and `run_live.py`'s aggregator path is broken until it is rewritten.
-- Tests need Python 3.10 or newer; the Quickstart above is the exact command.
+- Tests need Python 3.10 or newer.
 
 ## License
 
