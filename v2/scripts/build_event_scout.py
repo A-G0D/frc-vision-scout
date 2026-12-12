@@ -41,7 +41,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional
 
+from frcscout.fuse.match_id import parse_match_id
 from frcscout.metrics import MetricsAggregator, MetricsConfig
+from frcscout.strategy.aggregate import aggregate_event, load_strategy_docs
 
 
 # ───────────────────────────── raw-file adapters ─────────────────────────────
@@ -94,9 +96,9 @@ def _authoritative_alliance_points(raw: dict, tba_by_key: Optional[dict]
     """Authoritative {blue, red} alliance points for the OPR solve.
 
     Priority: TBA final score_breakdown.totalPoints (truth) > overlay blue/red_score
-    (authoritative but possibly a mid-match snapshot). Returns None when neither
-    side is a usable full-match score, so that match is simply excluded from OPR
-    (we never feed our fuel ESTIMATE into OPR)."""
+    (only when the timer read 0:00; a mid-match snapshot is not a match score).
+    Returns None when neither side is a usable full-match score, so that match is
+    simply excluded from OPR (we never feed our fuel ESTIMATE into OPR)."""
     key = raw.get("match_key")
     if tba_by_key and key in tba_by_key:
         row = tba_by_key[key]
@@ -112,21 +114,14 @@ def _authoritative_alliance_points(raw: dict, tba_by_key: Optional[dict]
             return {"blue": float(b), "red": float(r), "source": "tba_final"}
     ov = raw.get("overlay") or {}
     b, r = ov.get("blue_score"), ov.get("red_score")
-    if b is not None and r is not None:
-        return {"blue": float(b), "red": float(r), "source": "overlay_snapshot"}
+    if b is not None and r is not None and ov.get("timer_s") == 0:
+        return {"blue": float(b), "red": float(r), "source": "overlay_at_0:00"}
     return None
 
 
 def _tba_key_for(raw: dict, event: Optional[str]) -> Optional[str]:
     """Map a raw match_key like 'qual56' to a TBA key like '2026ctwat_qm56'."""
-    mk = (raw.get("match_key") or "").lower().strip()
-    if not mk:
-        return None
-    import re
-    m = re.match(r"(?:qual|qm|q)\D*(\d+)", mk)
-    if m and event:
-        return f"{event}_qm{int(m.group(1))}"
-    return None
+    return parse_match_id(raw.get("match_key"), event).tba_key
 
 
 # ───────────────────────────────── builder ───────────────────────────────────
@@ -152,7 +147,7 @@ def build_event(scout_dir: str, tba_path: Optional[str] = None,
         raw = json.load(open(p))
         if event is None:
             # try to infer event from a tba key field if present
-            event = raw.get("event_key") or event
+            event = (raw.get("match_identity") or {}).get("event_key") or raw.get("event_key")
         rec = _to_match_record(raw)
         mm = agg.aggregate(rec)
         match_metrics.append(mm)
@@ -193,6 +188,18 @@ def build_event(scout_dir: str, tba_path: Optional[str] = None,
         if t in resolved_team_numbers:
             continue
         teams_out[str(t)] = _roster_only_row(t, info)
+
+    # Strategy labels from scout_strategy.py, when that stage has been run on this directory.
+    # Descriptive only: they never feed the composite ranking.
+    strategy_docs = load_strategy_docs(scout_dir)
+    if strategy_docs:
+        by_team = aggregate_event(strategy_docs, event)["teams"]
+        for row in teams_out.values():
+            s = by_team.get(str(row.get("team")))
+            if s is not None:
+                row["strategy"] = {k: s[k] for k in (
+                    "status", "primary_strategy", "primary_share", "reason",
+                    "matches_classified", "matches_abstained", "label_counts")}
 
     opr_block = team_table.get("opr_dpr_ccwm") or {}
 
@@ -245,8 +252,19 @@ def _roster_only_row(team: int, info: dict) -> dict:
 _CSV_COLS = [
     "team", "attribution_level", "alliance", "matches_played",
     "avg_fuel_per_match", "fuel_variance", "avg_auto_fuel",
-    "active_shift_conversion", "opr", "dpr", "ccwm",
+    "active_shift_conversion", "opr", "dpr", "ccwm", "strategy",
 ]
+
+
+def strategy_text(team_row: dict) -> str:
+    """One-line strategy summary that always says why when there is no label."""
+    s = team_row.get("strategy")
+    if not s:
+        return "n/a (needs scout_strategy.py output with this team identified)"
+    if s.get("primary_strategy"):
+        return (f"{s['primary_strategy']} ({100 * s['primary_share']:.0f}% of "
+                f"{s['matches_classified']} classified matches)")
+    return f"n/a ({s.get('status')}: {s.get('reason')})"
 
 
 def _cell(metric_or_val: Any) -> str:
@@ -284,6 +302,7 @@ def write_csv(event_doc: dict, path: str) -> None:
             "opr": opr_map.get(team, opr_map.get(str(team), "n/a (needs OPR rows)")),
             "dpr": dpr_map.get(team, dpr_map.get(str(team), "n/a (needs OPR rows)")),
             "ccwm": ccwm_map.get(team, ccwm_map.get(str(team), "n/a (needs OPR rows)")),
+            "strategy": strategy_text(t),
         })
 
     def _sortkey(r):

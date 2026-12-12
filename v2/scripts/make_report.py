@@ -63,17 +63,17 @@ HTML = f"""<!doctype html><html><head><meta charset="utf-8"><title>FRC Vision Sc
  .missing{{color:#b00;font-style:italic}}
 </style></head><body>
 <h1>FRC Vision Scout v2 — Results</h1>
-<p class="sub">Broadcast (file or live YouTube URL) → 6-robot tracking + scouting metrics → match JSON/CSV + annotated video + dashboard. CPU/OpenVINO, no CUDA. Footage: 2026ctwat (NE District Waterbury). Every metric measured; un-derivable ones marked <span class="na">n/a</span>, never faked.</p>
+<p class="sub">Broadcast (file or live YouTube URL) → 6-robot tracking + scouting metrics → match JSON/CSV + annotated video + dashboard. CPU/OpenVINO, no CUDA. Footage: 2026ctwat (NE District Waterbury). Figures are historical, recorded in project logs (raw artifacts not in this repo); un-derivable ones are marked <span class="na">n/a</span>. Prototype: not validated.</p>
 
-<h2>Results dashboard (real measured data)</h2>
+<h2>Results dashboard (historical recorded data)</h2>
 {img_tag(os.path.join(OUT, "scout_dashboard.png"))}
 
 <h2>Annotated demo — what the operator sees</h2>
 <div class="grid">
  <div><div class="cap">qual56 (dense pile @74 balls, 6 robots, intake/hold)</div>{img_tag(os.path.join(OUT, "final2_f570.png"))}</div>
- <div><div class="cap">qual59 (2nd match — generality; scores 19/58)</div>{img_tag(os.path.join(OUT, "qual59_f.png"))}</div>
+ <div><div class="cap">qual59 (2nd match, same VOD and train split, not a generalization test; scores 19/58)</div>{img_tag(os.path.join(OUT, "qual59_f.png"))}</div>
 </div>
-<p class="sub">Magenta = detected balls (dense pile reads 74, never 0). Boxes colored by alliance with stable IDs + phase. Right panel = per-robot scouting metrics. Top = real HUD OCR (teams/score/timer).</p>
+<p class="sub">Magenta = detected balls (dense pile reads 74, never 0). Boxes colored by alliance with stable IDs + phase. Right panel = per-robot scouting metrics. Top = HUD OCR (teams/score/timer; needs <code>--hud</code> with <code>--sync</code>). "6 robots" comes from the six-slot structural prior, not detection recall.</p>
 
 <h2>Per-robot scouting metrics</h2>
 {rows_from("qual56")}
@@ -82,20 +82,20 @@ HTML = f"""<!doctype html><html><head><meta charset="utf-8"><title>FRC Vision Sc
 <h2>Run it</h2>
 <pre>cd v2
 # a match file:
-PYTHONPATH=src python scripts/run_scout.py --sync --source data/footage/qual56.mp4 \\
+PYTHONPATH=src python scripts/run_scout.py --sync --hud --source data/footage/qual56.mp4 \\
     --start 2000 --frames 600 --out-mp4 data/scout_out/qual56_demo.mp4 \\
     --out-dir data/scout_out --match qual56
 # directly from a live/VOD YouTube URL (force 720p60 so team OCR is legible):
-PYTHONPATH=src python scripts/run_scout.py --sync \\
+PYTHONPATH=src python scripts/run_scout.py --sync --hud \\
     --source "https://www.youtube.com/watch?v=&lt;LIVE_ID&gt;" --out-dir data/scout_out --match live</pre>
 
 <h2>Honest limitations</h2>
 <ul>
- <li><span class="ok">Measured:</span> 6-robot stable-ID tracking + coast, dense balls (≤74/frame), phases (traverse/intake/hold), intake attempts + time-to-intake, max held, possession time, jitter, HUD teams/score/timer (qual56 teams match the TBA-verified rosters → OCR cross-validated).</li>
- <li><span class="na">n/a (gated, never faked):</span> per-robot fuel_scored / shot accuracy (need a hub pose or unambiguous shot; alliance fuel/score IS read from the HUD); climb level (only a fool-able monocular heuristic without a real z — disabled); exact field positions (no AprilTag pose on broadcast → image-approximate).</li>
- <li>Intake over-fires in <em>ball-flooded endgames</em> (every robot always near a ball); team OCR robustness varies by match/window.</li>
+ <li><span class="ok">Recorded (historical, not re-run here):</span> 6-robot stable-ID tracking + coast (a structural-prior output, not detection recall; hand-labelled robot F1 was about 0.44 on qual59), dense balls (≤74/frame), phases (traverse/intake/hold), intake attempts + time-to-intake, max held, possession time, jitter, HUD teams/score/timer (qual56 teams match the rosters recorded as TBA-verified; this is broadcast OCR, not robot vision).</li>
+ <li><span class="na">n/a (gated):</span> per-robot fuel_scored / shot accuracy (need a hub pose or unambiguous shot; alliance fuel/score is read from the HUD); climb level (only a fool-able monocular heuristic without a real z, disabled); metric field positions (AprilTag pose on broadcast is intermittent; pixel-fallback positions are image-approximate, not metric, and not for zones).</li>
+ <li>Intake over-fires in <em>ball-flooded endgames</em> (every robot always near a ball); team OCR robustness varies by match/window; per-robot team identity is unresolved unless assigned.</li>
 </ul>
-<p class="sub">Tests: 543 passed (PYTHONPATH=src python -m pytest). See RESULTS.md for full detail.</p>
+<p class="sub">Historical test count (543) is not asserted for the current tree and no tests were run for this report. See RESULTS.md for provenance.</p>
 </body></html>"""
 
 

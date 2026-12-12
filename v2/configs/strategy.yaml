@@ -1,0 +1,72 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Offline strategy classifier (src/frcscout/strategy/). The only place thresholds live.
+#
+# !! HAND-SET PRIORS !! These numbers come from reasoning about the REBUILT field and match
+# length, not from labelled matches. No accuracy has been measured. Collect human labels and
+# run `scripts/scout_strategy.py compare` before trusting or tuning them.
+# Seconds and metres throughout, never frame counts.
+# ─────────────────────────────────────────────────────────────────────────────
+
+tracks:
+  bounds_tol_m: 0.3            # positions further outside the field are unusable. Must stay
+                               # below FieldModel.clamp_field_xy's 0.5 m so clamped edge
+                               # extrapolations are rejected rather than counted as a zone.
+  max_gap_s: 0.5               # time between samples is only credited up to this gap
+  max_speed_mps: 8.0           # faster than any FRC robot => identity switch or bad pose
+  jump_floor_m: 1.5            # ignore "jumps" smaller than this (position noise)
+  smooth_samples: 5            # rolling median inside a continuous segment
+
+motion:
+  step_s: 0.5                  # baseline for speed; shorter baselines mostly measure jitter
+  moving_min_mps: 0.3
+
+visits:
+  min_dwell_s: 1.0             # time in a zone before it counts as a visit
+  max_gap_s: 4.0               # a longer loss of track breaks the cycle chain
+
+shadow:
+  radius_m: 2.0                # centre-to-centre distance that counts as shadowing
+  max_gap_s: 0.5
+
+# Below any of these the classifier abstains instead of labelling.
+gates:
+  min_usable_s: 30.0
+  min_usable_frac: 0.40        # of the analysed window
+  max_jumps_per_min: 6.0
+  min_opponent_visible_frac: 0.40   # needed to evaluate shadowing at all
+  min_rule_score: 0.50
+  min_margin: 0.15
+
+# The per-window timeline uses the same rules with its own, shorter time gate.
+timeline:
+  window_s: 30.0
+  min_usable_s: 15.0
+
+# Each term ramps 0 -> 1 from lo to hi (lo > hi means "smaller is stronger evidence").
+# A rule's score is its WEAKEST term, so every listed condition must hold.
+rules:
+  defender:
+    - {feature: opp_side_frac, lo: 0.15, hi: 0.40, unit: fraction, text: "time at or beyond the opponent HUB line"}
+    - {feature: shadow_frac, lo: 0.08, hi: 0.25, unit: fraction, text: "time within shadow radius of an opponent in the opponent half"}
+    - {feature: moving_frac, lo: 0.05, hi: 0.20, unit: fraction, text: "time moving"}
+  cycler:
+    - {feature: cycles, lo: 1, hi: 3, unit: count, text: "returns to own alliance zone after a visit elsewhere"}
+    - {feature: cycles_per_min, lo: 0.5, hi: 1.5, unit: per min, text: "observed cycle rate"}
+    - {feature: own_frac, lo: 0.05, hi: 0.15, unit: fraction, text: "time in own alliance zone"}
+  neutral_zone:
+    - {feature: neutral_frac, lo: 0.40, hi: 0.70, unit: fraction, text: "time in the neutral zone"}
+    - {feature: cycles_per_min, lo: 1.5, hi: 0.5, unit: per min, text: "few returns to own zone"}
+    - {feature: moving_frac, lo: 0.05, hi: 0.20, unit: fraction, text: "time moving"}
+  alliance_zone:
+    - {feature: own_frac, lo: 0.45, hi: 0.75, unit: fraction, text: "time in own alliance zone"}
+    - {feature: cycles_per_min, lo: 1.5, hi: 0.5, unit: per min, text: "few trips out and back"}
+    - {feature: moving_frac, lo: 0.05, hi: 0.20, unit: fraction, text: "time moving"}
+  stationary:
+    - {feature: moving_frac, lo: 0.20, hi: 0.05, unit: fraction, text: "time moving"}
+
+# Match phases left out of the analysis when the overlay timer identifies them.
+exclude_match_phases: [auto]
+
+aggregate:
+  min_matches: 2               # classified matches before a team gets a primary strategy
+  min_share: 0.60              # share of classified matches the top label must hold

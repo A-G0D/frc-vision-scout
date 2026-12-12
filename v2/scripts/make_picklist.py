@@ -195,7 +195,6 @@ def _strip_cell(metric: Any) -> str:
 
 
 def render_cards(doc: dict, ranked: list[dict]) -> str:
-    rank_by_team = {r["team"]: r for r in ranked}
     opr_map = _opr_map(doc)
     lines: list[str] = []
     lines.append(f"EVENT SCOUTING CARDS — {doc.get('event')}  "
@@ -217,6 +216,10 @@ def render_cards(doc: dict, ranked: list[dict]) -> str:
                      f"attribution: {t.get('attribution_level','?')}")
         lines.append(f"     OPR: {opr_map.get(tn, 'n/a (needs OPR rows)')}   "
                      f"composite_reasons: {'; '.join(r['confidence_reasons']) or '—'}")
+        strat = t.get("strategy") or {}
+        lines.append("     strategy (descriptive, not ranked): "
+                     + (strat.get("primary_strategy")
+                        or f"n/a ({strat.get('reason') or 'no strategy report for this team'})"))
         lines.append("     availability strip:")
         for key, label in _CARD_METRICS:
             lines.append(f"        {label:<28} {_strip_cell(t.get(key))}")

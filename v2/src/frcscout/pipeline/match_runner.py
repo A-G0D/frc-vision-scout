@@ -36,8 +36,9 @@ from typing import Iterable, Optional
 
 from frcscout.io.types import Alliance, Detection, FrameState, OverlayState, Track
 from frcscout.refine.phase import PhaseTracker
-from frcscout.refine.scoring_events import ScoringEventTracker
 from frcscout.refine.sixbot import SixRobotTracker
+from frcscout.fuse.match_id import match_identity
+from frcscout.strategy.recorder import TrackRecorder
 
 # identify6 is pure-python (no heavy deps); safe to import at module load.
 from frcscout.refine import identify6
@@ -116,6 +117,12 @@ class MatchRunner:
         self._bumper_reads: dict[int, list] = {}
         self._track_alliance: dict[int, Optional[Alliance]] = {}
         self._overlay_teams: dict[str, list[int]] = dict(self.expected_alliances)
+        # where the roster came from: "operator" | "hud_ocr" | "none"
+        self.roster_source = "operator" if any(self.expected_alliances.values()) else "none"
+        self.event_key: Optional[str] = None      # TBA event key, when the operator gave one
+        self.frame_wh: Optional[tuple[int, int]] = None
+        # the refined tracks, kept for offline strategy scouting (strategy/)
+        self.track_recorder = TrackRecorder(self.cfg.get("strategy"))
         self._identities: dict[int, dict] = {}   # track_id -> {team, method, confidence, alliance}
 
         self._events: list = []                   # accumulated canonical Events
@@ -131,6 +138,26 @@ class MatchRunner:
             vals = expected.get(ally) or []
             out[ally] = [int(t) for t in vals]
         return out
+
+    def set_match_context(self, event_key: Optional[str] = None,
+                          roster: Optional[dict] = None,
+                          frame_wh: Optional[tuple[int, int]] = None) -> None:
+        """Operator-supplied facts about the match. An operator roster is authoritative:
+        ``note_hud_roster`` will not overwrite it."""
+        if event_key:
+            self.event_key = event_key.strip().lower()
+        if roster and any(roster.values()):
+            self._overlay_teams = self._norm_alliances(roster)
+            self.roster_source = "operator"
+        if frame_wh:
+            self.frame_wh = (int(frame_wh[0]), int(frame_wh[1]))
+
+    def note_hud_roster(self, red: list[int], blue: list[int]) -> None:
+        """Roster voted from broadcast OCR; used only when the operator gave none."""
+        if self.roster_source == "operator" or not (red or blue):
+            return
+        self._overlay_teams = {"red": list(red), "blue": list(blue)}
+        self.roster_source = "hud_ocr"
 
     # ────────────────────────────── per-frame ────────────────────────────────
     def process(self, st: FrameState) -> dict:
@@ -196,6 +223,7 @@ class MatchRunner:
                 rec["id_confidence"] = ident.get("confidence")
         self._accumulate_events(st)
         self._last_overlay = st.overlay
+        self.track_recorder.update(st, phase_out)
 
         return {"state": st, "six": six, "phase": phase_out}
 
@@ -269,7 +297,9 @@ class MatchRunner:
         """Build a Track from one SixRobotTracker dict, re-attaching field geometry from
         the nearest raw track (by pixel centroid) so downstream geometry survives."""
         cx, cy = d["centroid"]
-        src = self._nearest_raw(cx, cy, raw_robots, d.get("alliance"))
+        # A coasting slot had no detection this frame, so the nearest raw track is some OTHER
+        # robot. Borrowing its field position would teleport this one onto it.
+        src = None if d.get("est") else self._nearest_raw(cx, cy, raw_robots, d.get("alliance"))
         # Track has no `est` field (see io/types.py); construct the documented fields and
         # carry the coast flag as a dynamic attr below.
         t = Track(
@@ -284,7 +314,7 @@ class MatchRunner:
         if src is not None:
             t.field_xy_m = src.field_xy_m
             t.vel_mps = getattr(src, "vel_mps", (0.0, 0.0)) or (0.0, 0.0)
-            for attr in ("field_wh_m", "z_m", "heading_rad"):
+            for attr in ("field_wh_m", "z_m", "heading_rad", "geo", "pose_age_s", "coast_s"):
                 val = getattr(src, attr, None)
                 if val is not None:
                     setattr(t, attr, val)
@@ -354,6 +384,14 @@ class MatchRunner:
 
         record = {
             "match_key": match_key,
+            # Four separate facts, each with its own provenance. Track ids are the keys of
+            # ``robots``; a track's team is ``robots[tid].team`` + id_method + id_confidence.
+            "match_identity": match_identity(match_key, self.event_key,
+                                             getattr(ov, "match_label", None)),
+            "roster": {"red": list(self._overlay_teams.get("red") or []),
+                       "blue": list(self._overlay_teams.get("blue") or []),
+                       "source": self.roster_source},
+            "scores": self._scores_block(ov),
             "fps": self.fps,
             "robots": robots,
             "events": [self._event_to_dict(e) for e in self._events],
@@ -439,6 +477,20 @@ class MatchRunner:
 
     # ── serialization helpers ──
     @staticmethod
+    def _scores_block(ov: Optional[OverlayState]) -> dict:
+        """Last broadcast score read per alliance. ``is_final`` only means the timer read
+        0:00 when it was taken; it is still OCR, not the official result."""
+        at_zero = getattr(ov, "timer_s", None) == 0
+        out: dict[str, dict] = {}
+        for ally in ("red", "blue"):
+            v = getattr(ov, f"{ally}_score", None)
+            out[ally] = {"value": v, "available": v is not None,
+                         "needs": None if v is not None else "broadcast HUD OCR (--hud)",
+                         "source": "hud_ocr" if v is not None else None,
+                         "is_final": bool(v is not None and at_zero)}
+        return out
+
+    @staticmethod
     def _event_to_dict(e) -> dict:
         if isinstance(e, dict):
             return e
@@ -470,9 +522,15 @@ class MatchRunner:
 
     # ─────────────────────────────── export ──────────────────────────────────
     def export(self, outdir: str, match_key: str) -> dict:
-        """Finalize and write the match files. Returns ``write_match``'s path dict."""
+        """Finalize and write the match files plus the track samples behind them. Returns
+        ``write_match``'s path dict with ``tracks`` added."""
+        import os
+
         from frcscout.fuse.export import write_match
-        return write_match(self.finalize(match_key), outdir, match_key)
+        record = self.finalize(match_key)
+        tracks = self.track_recorder.write(outdir, match_key, self.frame_wh, self.fps)
+        record["tracks_file"] = os.path.basename(tracks)
+        return {**write_match(record, outdir, match_key), "tracks": tracks}
 
     # ─────────────────────────────── driver ──────────────────────────────────
     def run_video(self, engine, frames_iterable: Iterable, out_mp4: Optional[str] = None,

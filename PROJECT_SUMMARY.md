@@ -1,5 +1,12 @@
 # FRC Vision Scout — Complete Project Summary
 
+> **Status banner:** this is the v1-era history, written before the v2 rewrite. It is a
+> prototype, not a finished product. Figures here are class B (recorded in project docs, raw
+> artifacts not in this clone, not independently reproducible here). The "90.7% mAP" is
+> agreement with the auto-labelling teacher with frame leakage, not accuracy against human
+> labels. The "31 fps" is the detector alone on an Arc iGPU, not a 60fps end-to-end pipeline.
+> See `README.md` and `v2/RESULTS.md` for current status and provenance.
+
 A video-analysis engine that watches **FIRST Robotics Competition REBUILT (2026)** match footage
 and automatically detects, tracks, and counts game elements (FUEL balls, robots) — replacing human
 scorers/scouts. This document is the full story of the project: the goal, every pivot, the final
@@ -209,9 +216,9 @@ at 31 fps producing an annotated video, fully offline. The core deliverable work
 
 ## 7. Current State
 
-✅ **Working & delivered:**
-- Custom ball detector, **90.7% mAP**, trained from this footage with zero manual labeling.
-- **Live on the user's laptop at 31 fps** (Arc iGPU, OpenVINO INT8, no CUDA/internet).
+✅ **Recorded as working in v1 (see banner for caveats):**
+- Custom ball detector, **90.7% mAP vs teacher labels** (not human labels), trained from this footage with zero manual labeling.
+- **Detector ran at 31 fps** on the user's laptop (Arc iGPU, OpenVINO INT8, no CUDA/internet); detector only.
 - Annotated demo video produced locally (`data/demo20_h264.mp4`).
 - Match-data extraction 100% vs TBA; frame classification 100%.
 - Reproducible training notebooks for both Colab and Kaggle (auto-resume, crash-safe).
@@ -221,7 +228,7 @@ at 31 fps producing an annotated video, fully offline. The core deliverable work
 - More footage to push accuracy past ~90% (current dataset is one ~4-min clip).
 - Optional: teacher (YOLO11x+SAHI) "supreme model" reference video — needs a GPU session (Colab
   reset or Kaggle); cell provided.
-- Geometry/3D (AprilTag homography, ball-arc reconstruction) — designed, not built.
+- Geometry/3D (AprilTag homography, ball-arc reconstruction) — not built in v1; implemented but not validated in v2.
 - Per-robot point attribution — fundamentally hard, not solved.
 
 ---

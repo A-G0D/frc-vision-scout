@@ -5,7 +5,7 @@
 # Pipeline order:   data -> autolabel -> review -> split -> train -> export -> eval -> gate
 # Deploy:           make run / make bench  (on the Intel laptop)
 # ─────────────────────────────────────────────────────────────────────────────
-.PHONY: help auth deps data tba frames autolabel review split train export pull eval gate run bench clean
+.PHONY: help auth deps data tba frames autolabel review split train export pull eval gate strategy event-strategy run bench clean
 
 PY ?= python
 CONF ?= configs/deploy.yaml
@@ -75,6 +75,14 @@ eval:                       ## Run all metrics vs HUMAN labels + overlay + TBA
 
 gate:                       ## CI release gate — nonzero exit if any threshold fails
 	$(PY) -m frcscout.eval.gates --config configs/eval.yaml --enforce
+
+# ── Offline scouting (saved tracks only: no video, model or network) ───────────
+SCOUT_DIR ?= data/scout_out
+strategy:                   ## Re-classify one match: make strategy RECORD=... ARGS="--assign 0=254"
+	$(PY) scripts/scout_strategy.py match --record $(RECORD) $(ARGS)
+
+event-strategy:             ## Per-team strategy table: make event-strategy EVENT=2026ctwat
+	$(PY) scripts/scout_strategy.py event --scout-dir $(SCOUT_DIR) $(if $(EVENT),--event $(EVENT))
 
 # ── Deploy (the Intel laptop) ─────────────────────────────────────────────────
 run:                        ## Run the live 60fps engine

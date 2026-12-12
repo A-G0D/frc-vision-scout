@@ -97,7 +97,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from frcscout.io.config import seconds_to_frames
-from frcscout.io.types import Alliance, Event, FrameState, Track
+from frcscout.io.types import Alliance, FrameState, Track
 from frcscout.refine.collector_bin import BinScorer, CollectorBin
 from frcscout.refine.scoring_events import ScoringEventTracker
 
@@ -254,6 +254,13 @@ def _hub_center(field_model: object, alliance: str) -> Optional[tuple[float, flo
     return None
 
 
+def _metric_xy(t: Track) -> Optional[tuple[float, float]]:
+    """The track's field position if it is really metric. The synchronous pipeline fills
+    ``field_xy_m`` with pixels * a constant when there is no pose and marks it
+    ``geo == "px"``; that keeps intake proximity working but must never reach a geofence."""
+    return None if getattr(t, "geo", None) == "px" else t.field_xy_m
+
+
 def _field_length(field_model: object, default: float) -> float:
     if field_model is not None:
         lm = getattr(field_model, "length_m", None)
@@ -309,6 +316,7 @@ class _RobotPhase:
     possession_time_s: float = 0.0            # cumulative seconds holding >=1 ball
     defense_time_s: float = 0.0               # cumulative seconds in DEFENSE
     _last_t_s: Optional[float] = None         # for dt integration
+    _dt: float = 0.0                          # this frame's dt (used after classification)
 
     # ── climb bookkeeping ──
     _ground_px_h: deque = field(default_factory=deque)   # (t_s, bbox_px_height) on-ground
@@ -588,6 +596,8 @@ class PhaseTracker:
             self._accumulate(st, r, rp, intaking_now, shot_now, scored_now)
             phase, level = self._classify(st, r, rp, robots, by_id,
                                           intaking_now, shot_now, scored_now)
+            if phase == DEFENSE:
+                rp.defense_time_s += rp._dt
             self._set_phase(rp, phase, level, st.t_s)
             out[r.tid] = self._frame_record(rp)
         return out
@@ -599,6 +609,7 @@ class PhaseTracker:
         phase finally chosen)."""
         t = st.t_s
         dt = 0.0 if rp._last_t_s is None else max(0.0, t - rp._last_t_s)
+        rp._dt = dt
 
         if rp.first_seen_t_s is None:
             rp.first_seen_t_s = t
@@ -631,7 +642,7 @@ class PhaseTracker:
         # ── jitter rolling buffers (position + heading) ──
         # NEVER mix scales in one buffer: meters take precedence (a real metric); if a
         # pose lands after px frames we clear the px history and switch to meters.
-        have_pose = r.field_xy_m is not None
+        have_pose = _metric_xy(r) is not None
         rp.pose_seen = rp.pose_seen or have_pose
         if have_pose:
             if rp.jitter_units != "m":
@@ -822,7 +833,7 @@ class PhaseTracker:
         return timer is not None and timer <= 30.0
 
     def _tower_adjacent(self, r: Track) -> bool:
-        if r.field_xy_m is None or r.alliance is None:
+        if _metric_xy(r) is None or r.alliance is None:
             return False
         tower = _tower_for(self.field_model, r.alliance)
         if not tower or "center_m" not in tower:
@@ -920,13 +931,13 @@ class PhaseTracker:
         """Geofence: robot in the OPPONENT half of the field, within proximity of an
         opponent robot. Needs field poses (its own + an opponent's). If we cannot
         geofence (no pose), DEFENSE is unreachable this frame (NOT counted)."""
-        if r.field_xy_m is None or r.alliance is None:
+        if _metric_xy(r) is None or r.alliance is None:
             return False
         if not self._in_opponent_zone(r):
             return False
         opp = "red" if r.alliance == "blue" else "blue"
         for o in robots:
-            if o.tid == r.tid or o.alliance != opp or o.field_xy_m is None:
+            if o.tid == r.tid or o.alliance != opp or _metric_xy(o) is None:
                 continue
             if self._dist(r.field_xy_m, o.field_xy_m) <= self.defense_prox_m:
                 return True

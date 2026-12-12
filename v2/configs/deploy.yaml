@@ -152,6 +152,13 @@ sixbot:
   coast_widen_px: 10.0     # widen a coasting track's gate so it re-binds the SAME id
   gate_px: 150             # base association gate (px)
 
+# Track samples saved for offline strategy scouting (strategy/recorder.py). Classifier
+# thresholds live in configs/strategy.yaml, not here.
+strategy:
+  sample_hz: 10
+  max_pose_age_s: 1.0      # an older AprilTag pose is recorded as tag_stale, not metric
+  max_detector_age_s: 0.5  # must exceed sync_performance.net_every / fps
+
 render:
-  enabled: false               # headless on contest day; set true for a debug window
+  enabled: false              # headless on contest day; set true for a debug window
   draw: [robots, ball_flight, ball_inventory, field_grid, events]

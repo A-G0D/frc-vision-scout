@@ -342,7 +342,7 @@ class RobotTracker:
 
     def _to_track(self, t: _KFTrack) -> Track:
         vx, vy = t.vel_px
-        return Track(
+        out = Track(
             tid=t.tid,
             cls=t.cls,
             xyxy=t.xyxy,
@@ -353,3 +353,7 @@ class RobotTracker:
             hits=t.hits,
             is_flight=False,
         )
+        # Seconds since a detection last supported this track (0 = measured this frame), so
+        # consumers can tell a measured position from a predicted one.
+        out.coast_s = t.time_since_update / self.fps
+        return out

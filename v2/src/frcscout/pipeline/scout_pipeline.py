@@ -105,7 +105,6 @@ def _yellow_frac(frame, xyxy) -> float:
     a phantom SHOT. Real fuel is bright yellow; crowd objects are not -> gate flight
     detections on this. Cheap HSV check on the (small) crop."""
     import cv2
-    import numpy as np
     x1, y1, x2, y2 = (int(v) for v in xyxy)
     if x2 - x1 < 2 or y2 - y1 < 2:
         return 0.0
@@ -203,6 +202,7 @@ class ScoutPipeline:
         self.blob = BallBlobDetector()                  # classical color-prior fuel detector (R2)
         self.pose_est = PoseEstimator(self.field)
         self.cur_pose = None
+        self._pose_fidx = 0                             # frame cur_pose was estimated on
         self.MAIN_PANE = (0.0, float(cfg.get("main_pane_frac", 0.52)))   # top pane = main view
         self.pose_every = max(1, int(round(self.fps / 4.0)))            # ~4 Hz pose refresh
         self.pose_frames = 0
@@ -218,6 +218,7 @@ class ScoutPipeline:
             cfg[_k] = 1e9
         self.runner = MatchRunner(field_model=self.field, hub_localizer=self.field,
                                   cfg=cfg, fps=self.fps)
+        self.runner.set_match_context(frame_wh=(W, H))
         # Robots are already gated by ROBOT_POLY (image-space) BEFORE the tracker, so the
         # in-process MatchRunner pane gate would only DOUBLE-cut. Intentionally NOT calling
         # runner.set_frame_h(H): that leaves the in-process pane test disabled (y_main=inf)
@@ -446,6 +447,7 @@ class ScoutPipeline:
             p = self.pose_est.estimate(frame, fidx, region=self.MAIN_PANE)
             if p is not None and p.valid:
                 self.cur_pose = p
+                self._pose_fidx = fidx
         self._acc("pose", _t)
         Hpose = self.cur_pose.H if (self.cur_pose is not None and self.cur_pose.valid) else None
         if Hpose is not None:
@@ -589,6 +591,9 @@ class ScoutPipeline:
                 br = _project_h(Hpose, rb.xyxy[2], rb.xyxy[3])
                 rb.field_wh_m = (abs(br[0] - bl[0]) if (bl and br) else 0.8, 0.8)
                 rb.geo = "tag"
+                # the last valid pose is reused until a new one lands; its age tells offline
+                # consumers when the camera may have moved since
+                rb.pose_age_s = (fidx - self._pose_fidx) / self.fps
             else:
                 # A6.3: the px fallback (cx*MPP) also runs off-field — a robot near the
                 # right frame edge maps to cx*0.01 ~ 19 m on a 16.5 m field. Clamp it into
@@ -644,8 +649,7 @@ class ScoutPipeline:
                 v = getattr(ov, attr)
                 if v is not None:
                     setattr(self.cur_ov, attr, v)
-            self.runner._overlay_teams = {"red": list(self.cur_ov.red_teams),
-                                          "blue": list(self.cur_ov.blue_teams)}
+            self.runner.note_hud_roster(self.cur_ov.red_teams, self.cur_ov.blue_teams)
             # R3: an overlay FUEL increment = a made shot for that alliance (authoritative,
             # TBA-grounded). Attribute via the embedded scoring tracker.
             for _al in ("blue", "red"):
